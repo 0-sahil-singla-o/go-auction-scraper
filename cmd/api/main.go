@@ -38,11 +38,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	repo, err := storage.NewSQLiteRepo(ctx, cfg.DBPath)
+	repo, driver, err := storage.NewRepository(ctx, cfg.DatabaseURL, cfg.DBPath)
 	if err != nil {
-		log.Error("failed to initialize sqlite repository", slog.String("error", err.Error()))
+		log.Error("failed to initialize repository", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	log.Info("database repository connected", slog.String("driver", driver))
 	defer func() {
 		if closeErr := repo.Close(); closeErr != nil {
 			log.Error("failed to close database", slog.String("error", closeErr.Error()))

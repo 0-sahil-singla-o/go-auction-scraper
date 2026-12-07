@@ -14,6 +14,7 @@ type Config struct {
 	AppPort         string
 	LogLevel        string
 	DBPath          string
+	DatabaseURL     string
 	CORSOrigins     []string
 	TownListURL     string
 	TownWorkers     int
@@ -22,16 +23,25 @@ type Config struct {
 	WatchdogTimeout time.Duration
 }
 
-// Load reads optional .env values, builds Config from environment variables, and validates it.
+// Load reads optional .env.local and .env values, builds Config from environment variables, and validates it.
+// Precedence: OS environment > .env.local > .env > defaults.
 func Load() (Config, error) {
-	if err := loadDotEnv(".env"); err != nil {
-		return Config{}, fmt.Errorf("load .env: %w", err)
+	for _, envFile := range []string{".env.local", ".env"} {
+		if err := loadDotEnv(envFile); err != nil {
+			return Config{}, fmt.Errorf("load %s: %w", envFile, err)
+		}
+	}
+
+	port := getEnv("APP_PORT", "")
+	if port == "" {
+		port = getEnv("PORT", "8080")
 	}
 
 	cfg := Config{
-		AppPort:         getEnv("APP_PORT", "8080"),
+		AppPort:         port,
 		LogLevel:        getEnv("LOG_LEVEL", "info"),
 		DBPath:          getEnv("DB_PATH", "data/leads.db"),
+		DatabaseURL:     getEnv("DATABASE_URL", ""),
 		CORSOrigins:     getEnvSlice("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"),
 		TownListURL:     getEnv("TOWN_LIST_URL", "https://sso.eservices.jud.ct.gov/foreclosures/Public/PendPostbyTownList.aspx"),
 		TownWorkers:     getEnvInt("TOWN_WORKERS", 4),
@@ -48,8 +58,8 @@ func Load() (Config, error) {
 
 // Validate checks that required configuration values make sense before starting the app.
 func (c Config) Validate() error {
-	if strings.TrimSpace(c.DBPath) == "" {
-		return fmt.Errorf("DB_PATH cannot be empty")
+	if strings.TrimSpace(c.DatabaseURL) == "" && strings.TrimSpace(c.DBPath) == "" {
+		return fmt.Errorf("either DATABASE_URL or DB_PATH must be set")
 	}
 	if strings.TrimSpace(c.TownListURL) == "" {
 		return fmt.Errorf("TOWN_LIST_URL cannot be empty")

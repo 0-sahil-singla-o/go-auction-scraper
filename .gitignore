@@ -1,5 +1,7 @@
 # Environment files
 .env
+.env.local
+.env.*.local
 
 # Local runtime data & SQLite files
 data/
@@ -19,3 +21,5 @@ Thumbs.db
 # Frontend dependencies & build output
 frontend/node_modules/
 frontend/dist/
+.neon
+node_modules/
