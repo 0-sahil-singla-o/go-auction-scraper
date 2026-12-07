@@ -1,0 +1,137 @@
+package config
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config holds all runtime settings for the application.
+type Config struct {
+	AppPort         string
+	LogLevel        string
+	DBPath          string
+	CORSOrigins     []string
+	TownListURL     string
+	TownWorkers     int
+	RequestTimeout  time.Duration
+	CycleCooldown   time.Duration
+	WatchdogTimeout time.Duration
+}
+
+// Load reads optional .env values, builds Config from environment variables, and validates it.
+func Load() (Config, error) {
+	if err := loadDotEnv(".env"); err != nil {
+		return Config{}, fmt.Errorf("load .env: %w", err)
+	}
+
+	cfg := Config{
+		AppPort:         getEnv("APP_PORT", "8080"),
+		LogLevel:        getEnv("LOG_LEVEL", "info"),
+		DBPath:          getEnv("DB_PATH", "data/leads.db"),
+		CORSOrigins:     getEnvSlice("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"),
+		TownListURL:     getEnv("TOWN_LIST_URL", "https://sso.eservices.jud.ct.gov/foreclosures/Public/PendPostbyTownList.aspx"),
+		TownWorkers:     getEnvInt("TOWN_WORKERS", 4),
+		RequestTimeout:  time.Duration(getEnvInt("REQUEST_TIMEOUT_SEC", 30)) * time.Second,
+		CycleCooldown:   time.Duration(getEnvInt("CYCLE_COOLDOWN_SEC", 300)) * time.Second,
+		WatchdogTimeout: time.Duration(getEnvInt("WATCHDOG_TIMEOUT_SEC", 900)) * time.Second,
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Validate checks that required configuration values make sense before starting the app.
+func (c Config) Validate() error {
+	if strings.TrimSpace(c.DBPath) == "" {
+		return fmt.Errorf("DB_PATH cannot be empty")
+	}
+	if strings.TrimSpace(c.TownListURL) == "" {
+		return fmt.Errorf("TOWN_LIST_URL cannot be empty")
+	}
+	if c.TownWorkers < 1 {
+		return fmt.Errorf("TOWN_WORKERS must be >= 1, got %d", c.TownWorkers)
+	}
+	if c.RequestTimeout <= 0 {
+		return fmt.Errorf("REQUEST_TIMEOUT_SEC must be > 0")
+	}
+	if c.CycleCooldown < 0 {
+		return fmt.Errorf("CYCLE_COOLDOWN_SEC must be >= 0")
+	}
+	if c.WatchdogTimeout <= 0 {
+		return fmt.Errorf("WATCHDOG_TIMEOUT_SEC must be > 0")
+	}
+	return nil
+}
+
+// loadDotEnv reads KEY=VALUE pairs from filename if it exists, without overwriting existing OS env vars.
+func loadDotEnv(filename string) error {
+	f, err := os.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		val = strings.Trim(val, `"'`)
+
+		if _, exists := os.LookupEnv(key); !exists && key != "" {
+			if err := os.Setenv(key, val); err != nil {
+				return err
+			}
+		}
+	}
+	return scanner.Err()
+}
+
+func getEnv(key, fallback string) string {
+	if val, ok := os.LookupEnv(key); ok && strings.TrimSpace(val) != "" {
+		return strings.TrimSpace(val)
+	}
+	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	valStr, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(valStr) == "" {
+		return fallback
+	}
+	val, err := strconv.Atoi(strings.TrimSpace(valStr))
+	if err != nil {
+		return fallback
+	}
+	return val
+}
+
+func getEnvSlice(key, fallback string) []string {
+	raw := getEnv(key, fallback)
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
