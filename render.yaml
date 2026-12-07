@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: go-auction-scraper
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /health
+    envVars:
+      - key: LOG_LEVEL
+        value: info
+      - key: TOWN_WORKERS
+        value: "4"
+      - key: REQUEST_TIMEOUT_SEC
+        value: "30"
+      - key: CYCLE_COOLDOWN_SEC
+        value: "300"
+      - key: WATCHDOG_TIMEOUT_SEC
+        value: "900"
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

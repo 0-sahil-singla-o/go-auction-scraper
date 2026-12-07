@@ -106,7 +106,7 @@ func loadDotEnv(filename string) error {
 		val = strings.TrimSpace(val)
 		val = strings.Trim(val, `"'`)
 
-		if _, exists := os.LookupEnv(key); !exists && key != "" {
+		if _, exists := os.LookupEnv(key); !exists && key != "" && val != "" {
 			if err := os.Setenv(key, val); err != nil {
 				return err
 			}
