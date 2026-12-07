@@ -1,0 +1,17 @@
+# Environment files
+.env
+
+# Local runtime data & SQLite files
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Compiled Go binaries
+bin/
+*.exe
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
