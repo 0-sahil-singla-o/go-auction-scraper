@@ -134,6 +134,14 @@ export function useLeadsWorkspace() {
     return () => window.clearInterval(timer);
   }, [loadHealth, loadMeta]);
 
+  useEffect(() => {
+    if (!syncing) return;
+    const timer = window.setInterval(() => {
+      void Promise.all([loadHealth(), loadMeta(), loadLeads()]);
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [loadHealth, loadLeads, loadMeta, syncing]);
+
   const selectStatus = useCallback((status: LeadStatus | '') => {
     setFilter((prev) => ({ ...prev, status, offset: 0 }));
   }, []);
@@ -289,11 +297,12 @@ export function useLeadsWorkspace() {
     try {
       const summary = await leadService.syncNow();
       notify(
-        `Sync complete: ${summary.newSaved} new saved (${summary.duplicatesSkipped} skipped)`,
+        `Sync complete: ${summary.newSaved} qualified saved (${summary.lowEquitySkipped} < $100k, ${summary.duplicatesSkipped} cached)`,
         'success',
       );
       await refreshAll();
     } catch (err) {
+      await refreshAll();
       notify(err instanceof Error ? err.message : 'Scrape sync failed', 'error');
     } finally {
       setSyncing(false);

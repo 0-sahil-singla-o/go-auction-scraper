@@ -100,7 +100,7 @@ export class ApiLeadRepository implements ILeadRepository {
   }
 
   async triggerScrape(): Promise<ScrapeSummary> {
-    const data = await this.http.post<ScrapeResponseDTO>('/api/v1/scrape/run', undefined, 120_000);
+    const data = await this.http.post<ScrapeResponseDTO>('/api/v1/scrape/run', undefined, 600_000);
     return LeadMapper.summaryToDomain(data.summary);
   }
 

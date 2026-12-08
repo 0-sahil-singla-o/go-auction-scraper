@@ -9,3 +9,14 @@ export function formatTimestamp(iso: string): string {
     minute: '2-digit',
   });
 }
+
+const usdFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+});
+
+export function formatCurrency(amount: number): string {
+  if (!Number.isFinite(amount) || amount === 0) return '—';
+  return usdFormatter.format(amount);
+}

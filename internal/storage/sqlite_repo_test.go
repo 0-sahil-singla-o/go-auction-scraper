@@ -21,16 +21,27 @@ func TestSQLiteRepo_CRUDAndFilters(t *testing.T) {
 	}
 	defer repo.Close()
 
-	// 1. Batch save with duplicate ignored
+	// 1. Batch save with duplicate ignored (including Podio financial fields)
 	inserted, err := repo.SaveNewLeads(ctx, []domain.ForeclosureRecord{
 		{
-			Town:            "Branford",
-			SourceURL:       "https://example.com/branford",
-			DocketNumber:    "NNHCV266173171S",
-			SaleDate:        "01/16/2027 12:00PM",
-			TypeOfSale:      "PUBLIC AUCTION FORECLOSURE SALE:",
-			PropertyAddress: "4 Pineview Drive Unit 4 Branford, 06405",
-			ScrapedAt:       time.Now().UTC(),
+			Town:                   "Branford",
+			SourceURL:              "https://example.com/branford",
+			DocketNumber:           "NNHCV266173171S",
+			SaleDate:               "01/16/2027 12:00PM",
+			TypeOfSale:             "PUBLIC AUCTION FORECLOSURE SALE:",
+			PropertyAddress:        "4 Pineview Drive Unit 4 Branford, 06405",
+			SellerName:             "JANE DOE",
+			FairMarketValue:        425000,
+			UpdatedDebt:            210000,
+			TotalDebt:              215000,
+			WorksheetEquity:        210000,
+			SubsequentEncumbrances: 10000,
+			TrueEquity:             200000,
+			WorksheetDate:          "08/13/2026",
+			PDFURL:                 "https://civilinquiry.jud.ct.gov/DocumentInquiry/DocumentInquiry.aspx?DocumentNo=123",
+			JudicialDocketURL:      "https://civilinquiry.jud.ct.gov/CaseDetail/PublicCaseDetail.aspx?DocketNo=NNHCV266173171S",
+			ExtractionMethod:       "pdftotext",
+			ScrapedAt:              time.Now().UTC(),
 		},
 		{
 			Town:            "Branford",
@@ -60,7 +71,7 @@ func TestSQLiteRepo_CRUDAndFilters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLead error: %v", err)
 	}
-	if created.DocketNumber != "HHD-CV26-5000001-S" || created.Status != domain.StatusQualified {
+	if created.DocketNumber != "HHDCV265000001S" || created.Status != domain.StatusQualified {
 		t.Fatalf("unexpected created lead: %+v", created)
 	}
 
@@ -115,13 +126,37 @@ func TestSQLiteRepo_CRUDAndFilters(t *testing.T) {
 		t.Fatalf("expected ErrLeadNotFound after delete, got %v", err)
 	}
 
-	// 8. Cache check still finds remaining lead
-	cache, err := repo.LoadExistingCache(ctx)
+	// 8. SaveEvaluatedDockets + Cache check (respects no_worksheet retry TTL)
+	if err := repo.SaveEvaluatedDockets(ctx, []domain.EvaluatedDocket{
+		{
+			DocketNumber:    "LOWEQ-1",
+			NormalizedAddr:  "50 low equity rd",
+			WorksheetStatus: domain.EvalStatusLowEquity,
+			TrueEquity:      25000,
+			EvaluatedAt:     time.Now().UTC(),
+		},
+		{
+			DocketNumber:    "NOWS-OLD",
+			NormalizedAddr:  "60 old no worksheet rd",
+			WorksheetStatus: domain.EvalStatusNoWorksheet,
+			EvaluatedAt:     time.Now().UTC().Add(-48 * time.Hour),
+		},
+	}); err != nil {
+		t.Fatalf("SaveEvaluatedDockets error: %v", err)
+	}
+
+	cache, err := repo.LoadExistingCache(ctx, 24*time.Hour)
 	if err != nil {
 		t.Fatalf("LoadExistingCache error: %v", err)
 	}
 	if !cache.Contains("NNHCV266173171S", "") {
 		t.Fatal("expected cache to contain saved docket")
+	}
+	if !cache.Contains("LOWEQ-1", "") {
+		t.Fatal("expected cache to contain evaluated low_equity docket")
+	}
+	if cache.Contains("NOWS-OLD", "") {
+		t.Fatal("expected expired no_worksheet docket to be eligible for retry")
 	}
 
 	// 9. Bulk delete & delete all

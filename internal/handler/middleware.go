@@ -27,13 +27,13 @@ func recoverPanicMiddleware(logger *slog.Logger, next http.Handler) http.Handler
 func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 	originSet := make(map[string]struct{}, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
-		if trimmed := strings.TrimSpace(origin); trimmed != "" {
+		if trimmed := strings.TrimRight(strings.TrimSpace(origin), "/"); trimmed != "" {
 			originSet[trimmed] = struct{}{}
 		}
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
+		origin := strings.TrimRight(r.Header.Get("Origin"), "/")
 		if origin != "" {
 			if _, allowed := originSet[origin]; allowed {
 				w.Header().Set("Access-Control-Allow-Origin", origin)

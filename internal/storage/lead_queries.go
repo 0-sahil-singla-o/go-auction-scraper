@@ -11,37 +11,62 @@ import (
 	"go-auction-scraper/internal/domain"
 )
 
-// LoadExistingCache pre-fetches all saved docket numbers and normalized addresses into O(1) memory sets.
-func (r *SQLiteRepo) LoadExistingCache(ctx context.Context) (*domain.ExistingLeadCache, error) {
+const sqliteSelectCols = `
+	id, town, source_url, docket_number, sale_date, type_of_sale,
+	property_address, normalized_address, seller_name,
+	fair_market_value, updated_debt, total_debt, worksheet_equity,
+	subsequent_encumbrances, true_equity, worksheet_date, pdf_url,
+	judicial_docket_url, extraction_method, ocr_used,
+	status, notes, scraped_at, updated_at
+`
+
+// LoadExistingCache pre-fetches saved leads and non-expired evaluated dockets into O(1) memory sets.
+func (r *SQLiteRepo) LoadExistingCache(ctx context.Context, noWorksheetRetryAfter time.Duration) (*domain.ExistingLeadCache, error) {
+	cache := domain.NewExistingLeadCache()
+
 	rows, err := r.db.QueryContext(ctx, `SELECT docket_number, normalized_address FROM foreclosure_leads`)
 	if err != nil {
 		return nil, fmt.Errorf("query existing leads: %w", err)
 	}
 	defer rows.Close()
 
-	cache := domain.NewExistingLeadCache()
 	for rows.Next() {
 		var docket, normAddr string
 		if err := rows.Scan(&docket, &normAddr); err != nil {
 			return nil, fmt.Errorf("scan existing lead: %w", err)
 		}
-
-		cleanDocket := domain.CleanDocket(docket)
-		if cleanDocket != "" && cleanDocket != "N/A" {
-			cache.Dockets[cleanDocket] = struct{}{}
-		}
-		if normAddr != "" {
-			cache.Addresses[normAddr] = struct{}{}
-		}
+		addCacheEntry(cache, docket, normAddr)
 	}
-
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate existing leads: %w", err)
 	}
+
+	evalRows, err := r.db.QueryContext(ctx, `SELECT docket_number, normalized_address, worksheet_status, evaluated_at FROM evaluated_dockets`)
+	if err != nil {
+		return nil, fmt.Errorf("query evaluated dockets: %w", err)
+	}
+	defer evalRows.Close()
+
+	cutoff := time.Now().UTC().Add(-noWorksheetRetryAfter)
+	for evalRows.Next() {
+		var docket, normAddr, wsStatus string
+		var evaluatedAt time.Time
+		if err := evalRows.Scan(&docket, &normAddr, &wsStatus, &evaluatedAt); err != nil {
+			return nil, fmt.Errorf("scan evaluated docket: %w", err)
+		}
+		if wsStatus == domain.EvalStatusNoWorksheet && noWorksheetRetryAfter > 0 && evaluatedAt.Before(cutoff) {
+			continue
+		}
+		addCacheEntry(cache, docket, normAddr)
+	}
+	if err := evalRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate evaluated dockets: %w", err)
+	}
+
 	return cache, nil
 }
 
-// SaveNewLeads inserts a batch of new foreclosure records inside a single transaction.
+// SaveNewLeads inserts a batch of qualified leads inside a single transaction.
 func (r *SQLiteRepo) SaveNewLeads(ctx context.Context, records []domain.ForeclosureRecord) (int, error) {
 	if len(records) == 0 {
 		return 0, nil
@@ -58,8 +83,12 @@ func (r *SQLiteRepo) SaveNewLeads(ctx context.Context, records []domain.Foreclos
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR IGNORE INTO foreclosure_leads (
 			town, source_url, docket_number, sale_date, type_of_sale,
-			property_address, normalized_address, status, notes, scraped_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			property_address, normalized_address, seller_name,
+			fair_market_value, updated_debt, total_debt, worksheet_equity,
+			subsequent_encumbrances, true_equity, worksheet_date, pdf_url,
+			judicial_docket_url, extraction_method, ocr_used,
+			status, notes, scraped_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return 0, fmt.Errorf("prepare insert lead: %w", err)
@@ -83,8 +112,6 @@ func (r *SQLiteRepo) SaveNewLeads(ctx context.Context, records []domain.Foreclos
 			scrapedAt = time.Now().UTC()
 		}
 
-		status := domain.NormalizeStatus(rec.Status)
-
 		res, err := stmt.ExecContext(
 			ctx,
 			strings.TrimSpace(rec.Town),
@@ -94,7 +121,19 @@ func (r *SQLiteRepo) SaveNewLeads(ctx context.Context, records []domain.Foreclos
 			strings.TrimSpace(rec.TypeOfSale),
 			strings.TrimSpace(rec.PropertyAddress),
 			normAddr,
-			status,
+			strings.TrimSpace(rec.SellerName),
+			rec.FairMarketValue,
+			rec.UpdatedDebt,
+			rec.TotalDebt,
+			rec.WorksheetEquity,
+			rec.SubsequentEncumbrances,
+			rec.TrueEquity,
+			strings.TrimSpace(rec.WorksheetDate),
+			strings.TrimSpace(rec.PDFURL),
+			strings.TrimSpace(rec.JudicialDocketURL),
+			strings.TrimSpace(rec.ExtractionMethod),
+			rec.OCRUsed,
+			domain.NormalizeStatus(rec.Status),
 			strings.TrimSpace(rec.Notes),
 			scrapedAt.UTC(),
 			scrapedAt.UTC(),
@@ -113,6 +152,62 @@ func (r *SQLiteRepo) SaveNewLeads(ctx context.Context, records []domain.Foreclos
 		return 0, fmt.Errorf("commit leads tx: %w", err)
 	}
 	return inserted, nil
+}
+
+// SaveEvaluatedDockets upserts evaluated docket outcomes so low-equity or already-processed cases are skipped in 0ms.
+func (r *SQLiteRepo) SaveEvaluatedDockets(ctx context.Context, evaluated []domain.EvaluatedDocket) error {
+	if len(evaluated) == 0 {
+		return nil
+	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin evaluated dockets tx: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO evaluated_dockets (
+			docket_number, normalized_address, worksheet_status, true_equity, evaluated_at
+		) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(docket_number) DO UPDATE SET
+			normalized_address = excluded.normalized_address,
+			worksheet_status = excluded.worksheet_status,
+			true_equity = excluded.true_equity,
+			evaluated_at = excluded.evaluated_at
+	`)
+	if err != nil {
+		return fmt.Errorf("prepare upsert evaluated docket: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, item := range evaluated {
+		docket := domain.CleanDocket(item.DocketNumber)
+		if docket == "" {
+			continue
+		}
+		evalAt := item.EvaluatedAt
+		if evalAt.IsZero() {
+			evalAt = time.Now().UTC()
+		}
+		if _, err := stmt.ExecContext(
+			ctx,
+			docket,
+			item.NormalizedAddr,
+			item.WorksheetStatus,
+			item.TrueEquity,
+			evalAt.UTC(),
+		); err != nil {
+			return fmt.Errorf("upsert evaluated docket %q: %w", docket, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit evaluated dockets tx: %w", err)
+	}
+	return nil
 }
 
 // ListLeads returns paginated, filtered leads ordered newest-first along with the matching total count.
@@ -134,13 +229,7 @@ func (r *SQLiteRepo) ListLeads(ctx context.Context, filter domain.LeadFilter) ([
 		return nil, 0, fmt.Errorf("count leads: %w", err)
 	}
 
-	selectQuery := `
-		SELECT id, town, source_url, docket_number, sale_date, type_of_sale,
-		       property_address, normalized_address, status, notes, scraped_at, updated_at
-		FROM foreclosure_leads` + whereClause + `
-		ORDER BY id DESC
-		LIMIT ? OFFSET ?`
-
+	selectQuery := `SELECT ` + sqliteSelectCols + ` FROM foreclosure_leads` + whereClause + ` ORDER BY id DESC LIMIT ? OFFSET ?`
 	queryArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := r.db.QueryContext(ctx, selectQuery, queryArgs...)
 	if err != nil {
@@ -165,12 +254,7 @@ func (r *SQLiteRepo) ListLeads(ctx context.Context, filter domain.LeadFilter) ([
 
 // GetLeadByID fetches a single lead by primary key.
 func (r *SQLiteRepo) GetLeadByID(ctx context.Context, id int64) (domain.ForeclosureRecord, error) {
-	row := r.db.QueryRowContext(ctx, `
-		SELECT id, town, source_url, docket_number, sale_date, type_of_sale,
-		       property_address, normalized_address, status, notes, scraped_at, updated_at
-		FROM foreclosure_leads
-		WHERE id = ?
-	`, id)
+	row := r.db.QueryRowContext(ctx, `SELECT `+sqliteSelectCols+` FROM foreclosure_leads WHERE id = ?`, id)
 
 	rec, err := scanLeadRow(row)
 	if err != nil {
@@ -193,12 +277,20 @@ func (r *SQLiteRepo) CreateLead(ctx context.Context, record domain.ForeclosureRe
 	now := time.Now().UTC()
 	status := domain.NormalizeStatus(record.Status)
 	normAddr := domain.NormalizeAddress(address)
+	trueEquity := record.TrueEquity
+	if trueEquity == 0 && (record.WorksheetEquity != 0 || record.SubsequentEncumbrances != 0) {
+		trueEquity = record.WorksheetEquity - record.SubsequentEncumbrances
+	}
 
 	res, err := r.db.ExecContext(ctx, `
 		INSERT INTO foreclosure_leads (
 			town, source_url, docket_number, sale_date, type_of_sale,
-			property_address, normalized_address, status, notes, scraped_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			property_address, normalized_address, seller_name,
+			fair_market_value, updated_debt, total_debt, worksheet_equity,
+			subsequent_encumbrances, true_equity, worksheet_date, pdf_url,
+			judicial_docket_url, extraction_method, ocr_used,
+			status, notes, scraped_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		strings.TrimSpace(record.Town),
 		strings.TrimSpace(record.SourceURL),
@@ -207,6 +299,18 @@ func (r *SQLiteRepo) CreateLead(ctx context.Context, record domain.ForeclosureRe
 		strings.TrimSpace(record.TypeOfSale),
 		address,
 		normAddr,
+		strings.TrimSpace(record.SellerName),
+		record.FairMarketValue,
+		record.UpdatedDebt,
+		record.TotalDebt,
+		record.WorksheetEquity,
+		record.SubsequentEncumbrances,
+		trueEquity,
+		strings.TrimSpace(record.WorksheetDate),
+		strings.TrimSpace(record.PDFURL),
+		strings.TrimSpace(record.JudicialDocketURL),
+		strings.TrimSpace(record.ExtractionMethod),
+		record.OCRUsed,
 		status,
 		strings.TrimSpace(record.Notes),
 		now,
@@ -237,6 +341,10 @@ func (r *SQLiteRepo) UpdateLead(ctx context.Context, id int64, record domain.For
 	now := time.Now().UTC()
 	status := domain.NormalizeStatus(record.Status)
 	normAddr := domain.NormalizeAddress(address)
+	trueEquity := record.TrueEquity
+	if trueEquity == 0 && (record.WorksheetEquity != 0 || record.SubsequentEncumbrances != 0) {
+		trueEquity = record.WorksheetEquity - record.SubsequentEncumbrances
+	}
 
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE foreclosure_leads
@@ -247,6 +355,16 @@ func (r *SQLiteRepo) UpdateLead(ctx context.Context, id int64, record domain.For
 		    type_of_sale = ?,
 		    property_address = ?,
 		    normalized_address = ?,
+		    seller_name = ?,
+		    fair_market_value = ?,
+		    updated_debt = ?,
+		    total_debt = ?,
+		    worksheet_equity = ?,
+		    subsequent_encumbrances = ?,
+		    true_equity = ?,
+		    worksheet_date = ?,
+		    pdf_url = ?,
+		    judicial_docket_url = ?,
 		    status = ?,
 		    notes = ?,
 		    updated_at = ?
@@ -259,6 +377,16 @@ func (r *SQLiteRepo) UpdateLead(ctx context.Context, id int64, record domain.For
 		strings.TrimSpace(record.TypeOfSale),
 		address,
 		normAddr,
+		strings.TrimSpace(record.SellerName),
+		record.FairMarketValue,
+		record.UpdatedDebt,
+		record.TotalDebt,
+		record.WorksheetEquity,
+		record.SubsequentEncumbrances,
+		trueEquity,
+		strings.TrimSpace(record.WorksheetDate),
+		strings.TrimSpace(record.PDFURL),
+		strings.TrimSpace(record.JudicialDocketURL),
 		status,
 		strings.TrimSpace(record.Notes),
 		now,
@@ -300,19 +428,7 @@ func (r *SQLiteRepo) DeleteLead(ctx context.Context, id int64) error {
 
 // DeleteLeads removes multiple leads by ID inside a single transaction and returns the deleted count.
 func (r *SQLiteRepo) DeleteLeads(ctx context.Context, ids []int64) (int, error) {
-	seen := make(map[int64]struct{}, len(ids))
-	cleanIDs := make([]int64, 0, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		cleanIDs = append(cleanIDs, id)
-	}
-
+	cleanIDs := cleanUniquePositiveIDs(ids)
 	if len(cleanIDs) == 0 {
 		return 0, nil
 	}
@@ -359,7 +475,7 @@ func (r *SQLiteRepo) DeleteLeads(ctx context.Context, ids []int64) (int, error) 
 	return totalDeleted, nil
 }
 
-// DeleteAllLeads deletes every row from foreclosure_leads and returns the number removed.
+// DeleteAllLeads wipes foreclosure_leads and resets evaluated_dockets so the next sync re-evaluates fresh.
 func (r *SQLiteRepo) DeleteAllLeads(ctx context.Context) (int, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -372,6 +488,9 @@ func (r *SQLiteRepo) DeleteAllLeads(ctx context.Context) (int, error) {
 	res, err := tx.ExecContext(ctx, `DELETE FROM foreclosure_leads`)
 	if err != nil {
 		return 0, fmt.Errorf("delete all leads: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM evaluated_dockets`); err != nil {
+		return 0, fmt.Errorf("clear evaluated dockets: %w", err)
 	}
 
 	affected, err := res.RowsAffected()
@@ -387,59 +506,7 @@ func (r *SQLiteRepo) DeleteAllLeads(ctx context.Context) (int, error) {
 
 // GetMeta returns aggregate status and town counts for the Podio-style sidebar.
 func (r *SQLiteRepo) GetMeta(ctx context.Context) (domain.LeadMeta, error) {
-	meta := domain.LeadMeta{
-		StatusCounts: map[string]int{
-			domain.StatusNew:       0,
-			domain.StatusContacted: 0,
-			domain.StatusQualified: 0,
-			domain.StatusArchived:  0,
-		},
-		Towns: []domain.TownCount{},
-	}
-
-	statusRows, err := r.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM foreclosure_leads GROUP BY status`)
-	if err != nil {
-		return meta, fmt.Errorf("query status counts: %w", err)
-	}
-	defer statusRows.Close()
-
-	for statusRows.Next() {
-		var status string
-		var count int
-		if err := statusRows.Scan(&status, &count); err != nil {
-			return meta, fmt.Errorf("scan status count: %w", err)
-		}
-		meta.StatusCounts[status] += count
-		meta.Total += count
-	}
-	if err := statusRows.Err(); err != nil {
-		return meta, fmt.Errorf("iterate status counts: %w", err)
-	}
-
-	townRows, err := r.db.QueryContext(ctx, `
-		SELECT town, COUNT(*)
-		FROM foreclosure_leads
-		WHERE TRIM(town) != ''
-		GROUP BY town
-		ORDER BY town ASC
-	`)
-	if err != nil {
-		return meta, fmt.Errorf("query town counts: %w", err)
-	}
-	defer townRows.Close()
-
-	for townRows.Next() {
-		var tc domain.TownCount
-		if err := townRows.Scan(&tc.Town, &tc.Count); err != nil {
-			return meta, fmt.Errorf("scan town count: %w", err)
-		}
-		meta.Towns = append(meta.Towns, tc)
-	}
-	if err := townRows.Err(); err != nil {
-		return meta, fmt.Errorf("iterate town counts: %w", err)
-	}
-
-	return meta, nil
+	return queryLeadMeta(ctx, r.db)
 }
 
 type rowScanner interface {
@@ -458,6 +525,18 @@ func scanLeadRow(scanner rowScanner) (domain.ForeclosureRecord, error) {
 		&rec.TypeOfSale,
 		&rec.PropertyAddress,
 		&rec.NormalizedAddr,
+		&rec.SellerName,
+		&rec.FairMarketValue,
+		&rec.UpdatedDebt,
+		&rec.TotalDebt,
+		&rec.WorksheetEquity,
+		&rec.SubsequentEncumbrances,
+		&rec.TrueEquity,
+		&rec.WorksheetDate,
+		&rec.PDFURL,
+		&rec.JudicialDocketURL,
+		&rec.ExtractionMethod,
+		&rec.OCRUsed,
 		&rec.Status,
 		&rec.Notes,
 		&rec.ScrapedAt,
@@ -485,14 +564,96 @@ func buildWhereClause(filter domain.LeadFilter) (string, []any) {
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
 		pattern := "%" + q + "%"
-		clauses = append(clauses, "(docket_number LIKE ? OR property_address LIKE ? OR town LIKE ? OR notes LIKE ? OR sale_date LIKE ?)")
-		args = append(args, pattern, pattern, pattern, pattern, pattern)
+		clauses = append(clauses, "(docket_number LIKE ? OR property_address LIKE ? OR seller_name LIKE ? OR town LIKE ? OR notes LIKE ? OR sale_date LIKE ?)")
+		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 
 	if len(clauses) == 0 {
 		return "", nil
 	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+func addCacheEntry(cache *domain.ExistingLeadCache, docket, normAddr string) {
+	cleanDocket := domain.CleanDocket(docket)
+	if cleanDocket != "" && cleanDocket != "N/A" {
+		cache.Dockets[cleanDocket] = struct{}{}
+	}
+	if normAddr != "" {
+		cache.Addresses[normAddr] = struct{}{}
+	}
+}
+
+func cleanUniquePositiveIDs(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	cleanIDs := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		cleanIDs = append(cleanIDs, id)
+	}
+	return cleanIDs
+}
+
+func queryLeadMeta(ctx context.Context, db *sql.DB) (domain.LeadMeta, error) {
+	meta := domain.LeadMeta{
+		StatusCounts: map[string]int{
+			domain.StatusNew:       0,
+			domain.StatusContacted: 0,
+			domain.StatusQualified: 0,
+			domain.StatusArchived:  0,
+		},
+		Towns: []domain.TownCount{},
+	}
+
+	statusRows, err := db.QueryContext(ctx, `SELECT status, COUNT(*) FROM foreclosure_leads GROUP BY status`)
+	if err != nil {
+		return meta, fmt.Errorf("query status counts: %w", err)
+	}
+	defer statusRows.Close()
+
+	for statusRows.Next() {
+		var status string
+		var count int
+		if err := statusRows.Scan(&status, &count); err != nil {
+			return meta, fmt.Errorf("scan status count: %w", err)
+		}
+		meta.StatusCounts[status] += count
+		meta.Total += count
+	}
+	if err := statusRows.Err(); err != nil {
+		return meta, fmt.Errorf("iterate status counts: %w", err)
+	}
+
+	townRows, err := db.QueryContext(ctx, `
+		SELECT town, COUNT(*)
+		FROM foreclosure_leads
+		WHERE TRIM(town) != ''
+		GROUP BY town
+		ORDER BY town ASC
+	`)
+	if err != nil {
+		return meta, fmt.Errorf("query town counts: %w", err)
+	}
+	defer townRows.Close()
+
+	for townRows.Next() {
+		var tc domain.TownCount
+		if err := townRows.Scan(&tc.Town, &tc.Count); err != nil {
+			return meta, fmt.Errorf("scan town count: %w", err)
+		}
+		meta.Towns = append(meta.Towns, tc)
+	}
+	if err := townRows.Err(); err != nil {
+		return meta, fmt.Errorf("iterate town counts: %w", err)
+	}
+
+	return meta, nil
 }
 
 func isUniqueConstraintError(err error) bool {

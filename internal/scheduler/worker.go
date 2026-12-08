@@ -103,6 +103,11 @@ func (w *Worker) runSingleCycle(parentCtx context.Context) {
 		slog.Int("towns_failed", summary.TownsFailed),
 		slog.Int("total_scraped", summary.TotalScraped),
 		slog.Int("duplicates_skipped", summary.DuplicatesSkipped),
+		slog.Int("worksheets_attempted", summary.WorksheetsAttempted),
+		slog.Int("worksheets_succeeded", summary.WorksheetsSucceeded),
+		slog.Int("no_worksheet_skipped", summary.NoWorksheetSkipped),
+		slog.Int("low_equity_skipped", summary.LowEquitySkipped),
+		slog.Int("worksheets_failed", summary.WorksheetsFailed),
 		slog.Int("new_saved", summary.NewSaved),
 		slog.Int64("duration_ms", summary.DurationMs),
 	)

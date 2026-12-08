@@ -694,3 +694,92 @@ body {
   .podio-field { grid-template-columns: 1fr; gap: 4px; }
   .field-label { padding-top: 0; }
 }
+
+/* ── Podio Financial & Seller Styling ─────────────────────────────────────── */
+.seller-cell {
+  font-weight: 600;
+  color: var(--podio-text);
+}
+
+.docket-sub {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: #005b96;
+  margin-top: 2px;
+}
+
+.money-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.equity-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.equity-pill.high { background: #e3f5e6; color: #1a6b24; }
+.equity-pill.low { background: #fdecec; color: #a62626; }
+
+.card-seller {
+  font-weight: 700;
+  font-size: 14px;
+  color: #16222e;
+}
+
+.card-financials {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  background: #f6f9fc;
+  border: 1px solid #e4ebf2;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.card-financials .fin-label {
+  display: block;
+  font-size: 10.5px;
+  color: var(--podio-muted);
+  text-transform: uppercase;
+}
+
+.card-financials .fin-equity {
+  color: #1a6b24;
+}
+
+.drawer-section-divider {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  color: var(--podio-blue);
+  border-top: 1px solid var(--podio-border);
+  padding-top: 14px;
+  margin-top: 4px;
+}
+
+.equity-summary-box {
+  padding: 9px 12px;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.equity-summary-box.high { background: #e3f5e6; color: #1a6b24; border: 1px solid #b5e0bb; }
+.equity-summary-box.low { background: #f6f8fa; color: var(--podio-text); border: 1px solid var(--podio-border); }
+
+.method-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--podio-muted);
+}

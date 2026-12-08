@@ -10,6 +10,12 @@ services:
         value: info
       - key: TOWN_WORKERS
         value: "4"
+      - key: WORKSHEET_WORKERS
+        value: "3"
+      - key: MIN_EQUITY
+        value: "100000"
+      - key: NO_WORKSHEET_RETRY_HOURS
+        value: "24"
       - key: REQUEST_TIMEOUT_SEC
         value: "30"
       - key: CYCLE_COOLDOWN_SEC

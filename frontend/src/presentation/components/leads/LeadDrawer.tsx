@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { LEAD_STATUSES, LeadEntity } from '../../../domain/Lead';
 import type { LeadInput } from '../../../domain/Lead';
 import type { DrawerState } from '../../hooks/useLeadsWorkspace';
-import { formatTimestamp } from '../../utils/formatDate';
+import { formatCurrency, formatTimestamp } from '../../utils/formatDate';
 
 interface LeadDrawerProps {
   drawer: DrawerState;
@@ -16,9 +16,19 @@ interface LeadDrawerProps {
 const EMPTY_INPUT: LeadInput = {
   docketNumber: '',
   propertyAddress: '',
+  sellerName: '',
   town: '',
   saleDate: '',
   typeOfSale: '',
+  fairMarketValue: 0,
+  updatedDebt: 0,
+  totalDebt: 0,
+  worksheetEquity: 0,
+  subsequentEncumbrances: 0,
+  trueEquity: 0,
+  worksheetDate: '',
+  pdfUrl: '',
+  judicialDocketUrl: '',
   status: 'New',
   notes: '',
   sourceUrl: '',
@@ -49,18 +59,35 @@ export function LeadDrawer({
 
   if (!drawer.open) return null;
 
-  // Build preview entity so domain URL helpers stay in LeadEntity
   const previewEntity = new LeadEntity({
     id: drawer.lead?.id ?? 0,
     ...form,
     normalizedAddress: '',
+    extractionMethod: drawer.lead?.extractionMethod ?? '',
+    ocrUsed: drawer.lead?.ocrUsed ?? false,
     scrapedAt: drawer.lead?.scrapedAt ?? '',
     updatedAt: drawer.lead?.updatedAt ?? '',
   });
 
+  const computedTrueEquity =
+    form.worksheetEquity !== 0 || form.subsequentEncumbrances !== 0
+      ? form.worksheetEquity - form.subsequentEncumbrances
+      : form.trueEquity;
+
+  const handleNumberChange = (field: keyof LeadInput, raw: string) => {
+    const parsed = raw === '' ? 0 : Number(raw);
+    setForm((prev) => {
+      const next = { ...prev, [field]: Number.isFinite(parsed) ? parsed : 0 };
+      if (field === 'worksheetEquity' || field === 'subsequentEncumbrances') {
+        next.trueEquity = next.worksheetEquity - next.subsequentEncumbrances;
+      }
+      return next;
+    });
+  };
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    onSave(form);
+    onSave({ ...form, trueEquity: computedTrueEquity });
   };
 
   return (
@@ -84,6 +111,21 @@ export function LeadDrawer({
         </div>
 
         <form id="leadDrawerForm" className="drawer-body" onSubmit={handleSubmit}>
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldSellerName">
+              Seller Name (Title)
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldSellerName"
+                type="text"
+                value={form.sellerName}
+                onChange={(e) => setForm((prev) => ({ ...prev, sellerName: e.target.value }))}
+                placeholder="First Defendant (D-01)"
+              />
+            </div>
+          </div>
+
           <div className="podio-field">
             <label className="field-label" htmlFor="fieldDocket">
               Docket Number *
@@ -143,7 +185,7 @@ export function LeadDrawer({
 
           <div className="podio-field">
             <label className="field-label" htmlFor="fieldSaleDate">
-              Sale Date
+              Auction Date
             </label>
             <div className="field-control">
               <input
@@ -168,6 +210,129 @@ export function LeadDrawer({
                 onChange={(e) => setForm((prev) => ({ ...prev, typeOfSale: e.target.value }))}
                 placeholder="e.g. PUBLIC AUCTION FORECLOSURE SALE:"
               />
+            </div>
+          </div>
+
+          {/* Podio Worksheet Financials */}
+          <div className="drawer-section-divider">WORKSHEET FINANCIALS (JD-CV-77)</div>
+
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldFMV">
+              Fair Market Value (Zestimate)
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldFMV"
+                type="number"
+                step="0.01"
+                value={form.fairMarketValue || ''}
+                onChange={(e) => handleNumberChange('fairMarketValue', e.target.value)}
+                placeholder="Line 1 (e.g. 626000)"
+              />
+            </div>
+          </div>
+
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldUpdatedDebt">
+              Updated Debt (Line 2)
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldUpdatedDebt"
+                type="number"
+                step="0.01"
+                value={form.updatedDebt || ''}
+                onChange={(e) => handleNumberChange('updatedDebt', e.target.value)}
+                placeholder="Line 2"
+              />
+            </div>
+          </div>
+
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldTotalDebt">
+              Owes / Total Debt (Line 5)
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldTotalDebt"
+                type="number"
+                step="0.01"
+                value={form.totalDebt || ''}
+                onChange={(e) => handleNumberChange('totalDebt', e.target.value)}
+                placeholder="Line 5 (Total debt + prior encumbrances)"
+              />
+            </div>
+          </div>
+
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldWsEquity">
+              Worksheet Equity (Line 6)
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldWsEquity"
+                type="number"
+                step="0.01"
+                value={form.worksheetEquity || ''}
+                onChange={(e) => handleNumberChange('worksheetEquity', e.target.value)}
+                placeholder="Line 6"
+              />
+            </div>
+          </div>
+
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldSubsequent">
+              Subsequent Liens (Line 7)
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldSubsequent"
+                type="number"
+                step="0.01"
+                value={form.subsequentEncumbrances || ''}
+                onChange={(e) => handleNumberChange('subsequentEncumbrances', e.target.value)}
+                placeholder="Line 7"
+              />
+            </div>
+          </div>
+
+          <div className="podio-field">
+            <span className="field-label">True Equity (L6 - L7)</span>
+            <div className="field-control">
+              <div className={`equity-summary-box ${computedTrueEquity >= 100000 ? 'high' : 'low'}`}>
+                {formatCurrency(computedTrueEquity)}
+                {drawer.lead?.extractionMethod && (
+                  <span className="method-tag">
+                    extracted via {drawer.lead.extractionMethod}
+                    {drawer.lead.ocrUsed ? ' (OCR)' : ''}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="podio-field">
+            <label className="field-label" htmlFor="fieldPdfUrl">
+              Worksheet PDF Link
+            </label>
+            <div className="field-control">
+              <input
+                id="fieldPdfUrl"
+                type="url"
+                value={form.pdfUrl}
+                onChange={(e) => setForm((prev) => ({ ...prev, pdfUrl: e.target.value }))}
+                placeholder="https://civilinquiry.jud.ct.gov/DocumentInquiry/..."
+              />
+              {previewEntity.safePdfUrl && (
+                <a
+                  className="external-link"
+                  href={previewEntity.safePdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open Foreclosure Worksheet PDF ↗
+                </a>
+              )}
             </div>
           </div>
 
@@ -197,17 +362,17 @@ export function LeadDrawer({
             <div className="field-control">
               <textarea
                 id="fieldNotes"
-                rows={5}
+                rows={6}
                 value={form.notes}
                 onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
-                placeholder="Add call notes, owner info, equity observations..."
+                placeholder="Seller details, equity breakdown, call notes..."
               />
             </div>
           </div>
 
           <div className="podio-field">
             <label className="field-label" htmlFor="fieldSourceURL">
-              Source URL
+              Town Posting URL
             </label>
             <div className="field-control">
               <input
@@ -232,6 +397,9 @@ export function LeadDrawer({
 
           {drawer.mode === 'edit' && drawer.lead && (
             <div className="audit-meta">
+              <div>
+                <strong>Worksheet:</strong> {drawer.lead.worksheetDate || '—'}
+              </div>
               <div>
                 <strong>Scraped:</strong> {formatTimestamp(drawer.lead.scrapedAt)}
               </div>

@@ -1,5 +1,5 @@
 import type { LeadEntity } from '../../../domain/Lead';
-import { formatTimestamp } from '../../utils/formatDate';
+import { formatCurrency } from '../../utils/formatDate';
 import { StatusBadge } from '../common/StatusBadge';
 
 interface LeadTableViewProps {
@@ -42,21 +42,22 @@ export function LeadTableView({
                   aria-label="Select all leads on this page"
                 />
               </th>
-              <th>Docket #</th>
+              <th>Seller / Docket</th>
               <th>Property Address</th>
               <th>Town</th>
-              <th>Sale Date</th>
-              <th>Type of Sale</th>
+              <th>Auction Date</th>
+              <th>FMV</th>
+              <th>Owes</th>
+              <th>True Equity</th>
               <th>Status</th>
-              <th>Updated</th>
               <th className="col-actions">Actions</th>
             </tr>
           </thead>
           <tbody>
             {leads.length === 0 ? (
               <tr>
-                <td colSpan={9} className="empty-cell">
-                  {loading ? 'Loading leads from local database...' : 'No matching seller leads found.'}
+                <td colSpan={10} className="empty-cell">
+                  {loading ? 'Loading leads from database...' : 'No matching seller leads found.'}
                 </td>
               </tr>
             ) : (
@@ -76,18 +77,30 @@ export function LeadTableView({
                         aria-label={`Select lead ${lead.docketNumber}`}
                       />
                     </td>
-                    <td className="docket-cell">{lead.docketNumber}</td>
+                    <td>
+                      <div className="seller-cell">{lead.sellerName || '—'}</div>
+                      <span className="docket-sub">{lead.docketNumber}</span>
+                    </td>
                     <td className="address-cell">
                       {lead.propertyAddress}
                       {lead.notes && <span className="notes-preview">{lead.notes}</span>}
                     </td>
                     <td>{lead.town || '—'}</td>
                     <td className="muted-cell">{lead.saleDate || '—'}</td>
-                    <td>{lead.typeOfSale || '—'}</td>
+                    <td className="money-cell">{formatCurrency(lead.fairMarketValue)}</td>
+                    <td className="money-cell muted-cell">{formatCurrency(lead.totalDebt)}</td>
+                    <td>
+                      {lead.trueEquity !== 0 ? (
+                        <span className={`equity-pill ${lead.trueEquity >= 100000 ? 'high' : 'low'}`}>
+                          {formatCurrency(lead.trueEquity)}
+                        </span>
+                      ) : (
+                        <span className="muted-cell">—</span>
+                      )}
+                    </td>
                     <td>
                       <StatusBadge status={lead.status} />
                     </td>
-                    <td className="muted-cell">{formatTimestamp(lead.updatedAt || lead.scrapedAt)}</td>
                     <td className="col-actions">
                       <div className="row-actions" onClick={(e) => e.stopPropagation()}>
                         <button

@@ -56,7 +56,26 @@ func main() {
 		cfg.RequestTimeout,
 		log,
 	)
-	pipeline := service.NewPipelineService(repo, courtScraper, log)
+	caseScraper := scraper.NewCTCaseDetailScraper(
+		cfg.CaseDetailBaseURL,
+		cfg.WorksheetWorkers,
+		cfg.RequestTimeout,
+		log,
+	)
+	pdfExtractor := scraper.NewMultiStagePDFExtractor(45*time.Second, log)
+
+	pipeline := service.NewPipelineService(
+		repo,
+		courtScraper,
+		caseScraper,
+		pdfExtractor,
+		service.PipelineOptions{
+			MinEquity:             cfg.MinEquity,
+			WorksheetWorkers:      cfg.WorksheetWorkers,
+			NoWorksheetRetryAfter: time.Duration(cfg.NoWorksheetRetryHours) * time.Hour,
+		},
+		log,
+	)
 	worker := scheduler.NewWorker(pipeline, cfg.CycleCooldown, cfg.WatchdogTimeout, log)
 
 	router := handler.NewRouter(handler.RouterDeps{
@@ -79,7 +98,7 @@ func main() {
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      5 * time.Minute,
+		WriteTimeout:      15 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 

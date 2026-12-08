@@ -1,8 +1,8 @@
 # Go Auction Scraper & Podio-Style Lead Workspace
 
 A cleanly decoupled full-stack learning project:
-- **Backend (Go):** Concurrent CT Judicial foreclosure scraper (`Phase 1: Steps A–C`), dual **SQLite / Neon PostgreSQL** repository (`database/sql` + `pgx`), watchdog worker, and pure REST API designed with **SOLID / Clean Architecture** principles.
-- **Frontend (React + TypeScript + Vite):** Podio-style Seller Leads Workspace built with **OOP, SOLID, and LLD patterns** supporting full CRUD, bulk multi-select delete, delete-all, search, and town/status filters.
+- **Backend (Go):** Complete CT Judicial foreclosure pipeline (`Steps A–F`: town discovery, parallel table scraping, early dedup, plain-HTTP case detail & worksheet PDF downloads, 3-stage Poppler/Go-PDF/Tesseract OCR extraction without AI, and `$100k+` true equity filtering), dual **SQLite / Neon PostgreSQL** repository, watchdog worker, and pure REST API designed with **SOLID / Clean Architecture** principles.
+- **Frontend (React + TypeScript + Vite):** Podio-style Seller Leads Workspace built with **OOP, SOLID, and LLD patterns** supporting full CRUD, bulk multi-select delete, delete-all, financial breakdown (FMV, Owes, Line 6/7, True Equity), search, and town/status filters.
 
 ---
 
@@ -28,9 +28,12 @@ A cleanly decoupled full-stack learning project:
 │   ├── scraper/                         -> CT Judicial Scraper Adapter (SRP split)
 │   │   ├── http_client.go               -> Connection pooling, TLS 1.2 RSA cipher config, HTTP fetch
 │   │   ├── ct_court_scraper.go          -> Step A discovery + Step B bounded goroutine worker pool
-│   │   └── parser.go                    -> Pure goquery HTML parsers (no network coupling)
+│   │   ├── parser.go                    -> Pure goquery HTML parsers for auction listings
+│   │   ├── case_detail_scraper.go       -> Step D case detail parser + Foreclosure Worksheet PDF fetch
+│   │   ├── worksheet_parser.go          -> Step E JD-CV-77 section-bounded parser + accounting self-heal
+│   │   └── pdf_extractor.go             -> Step E 3-stage waterfall (pdftotext -> ledongthuc/pdf -> OCR)
 │   ├── service/
-│   │   └── pipeline.go                  -> Use-case orchestrator (Pre-fetch -> Step A -> Step B -> Step C -> Save)
+│   │   └── pipeline.go                  -> Use-case orchestrator (Steps A-F: Dedup -> Worksheet -> Filter -> Save)
 │   ├── scheduler/                       -> Background Worker & Watchdog (SRP split)
 │   │   ├── heartbeat.go                 -> Thread-safe progress tracker
 │   │   └── worker.go                    -> Continuous loop, interruptible cooldown, inactivity watchdog

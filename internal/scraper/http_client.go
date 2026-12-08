@@ -13,16 +13,22 @@ import (
 
 const defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-func newHTTPClient(workers int, timeout time.Duration) *http.Client {
-	transport := &http.Transport{
+func newTransport(workers int) *http.Transport {
+	if workers < 1 {
+		workers = 1
+	}
+	return &http.Transport{
 		MaxIdleConns:        workers * 2,
 		MaxIdleConnsPerHost: workers * 2,
 		IdleConnTimeout:     60 * time.Second,
 		TLSClientConfig:     buildTLSConfig(),
 	}
+}
+
+func newHTTPClient(workers int, timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: transport,
+		Transport: newTransport(workers),
 	}
 }
 

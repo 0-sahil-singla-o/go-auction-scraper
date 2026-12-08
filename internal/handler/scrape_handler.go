@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"go-auction-scraper/internal/domain"
 	"go-auction-scraper/internal/service"
@@ -30,7 +32,11 @@ func (h *ScrapeHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := h.runner.RunCycle(r.Context(), nil)
+	// Detach from short HTTP request/proxy cancellation so cold 150-PDF runs finish cleanly.
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Minute)
+	defer cancel()
+
+	summary, err := h.runner.RunCycle(runCtx, nil)
 	if err != nil {
 		if errors.Is(err, service.ErrCycleAlreadyRunning) {
 			writeError(w, http.StatusConflict, "a scrape cycle is already in progress")
