@@ -29,7 +29,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *storage.SQLiteRepo) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	router := handler.NewRouter(handler.RouterDeps{
-		Health:      handler.NewHealthHandler(nil),
+		Health:      handler.NewHealthHandler(nil, "sqlite"),
 		Leads:       handler.NewLeadHandler(repo, log),
 		Scrape:      handler.NewScrapeHandler(nil, log),
 		CORSOrigins: []string{"http://localhost:5173"},

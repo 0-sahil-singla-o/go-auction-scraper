@@ -28,9 +28,13 @@ func main() {
 	}
 
 	log := logger.New(cfg.LogLevel)
+	dbMode := "sqlite"
+	if cfg.DatabaseURL != "" {
+		dbMode = "postgres"
+	}
 	log.Info("configuration loaded",
 		slog.String("port", cfg.AppPort),
-		slog.String("db_path", cfg.DBPath),
+		slog.String("db_mode", dbMode),
 		slog.Int("town_workers", cfg.TownWorkers),
 	)
 
@@ -79,7 +83,7 @@ func main() {
 	worker := scheduler.NewWorker(pipeline, cfg.CycleCooldown, cfg.WatchdogTimeout, log)
 
 	router := handler.NewRouter(handler.RouterDeps{
-		Health:      handler.NewHealthHandler(worker),
+		Health:      handler.NewHealthHandler(worker, driver),
 		Leads:       handler.NewLeadHandler(repo, log),
 		Scrape:      handler.NewScrapeHandler(pipeline, log),
 		CORSOrigins: cfg.CORSOrigins,

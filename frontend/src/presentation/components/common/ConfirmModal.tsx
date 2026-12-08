@@ -15,15 +15,19 @@ export function ConfirmModal({ target, deleting, onCancel, onConfirm }: ConfirmM
   let confirmLabel = 'Yes, Delete';
 
   if (target.kind === 'single') {
-    bodyText = `This will permanently delete ${target.lead.docketNumber} (${target.lead.displayTitle}) from your local SQLite database.`;
+    bodyText = `This will permanently delete ${target.lead.docketNumber} (${target.lead.displayTitle}) from the database.`;
   } else if (target.kind === 'bulk') {
     const n = target.ids.length;
     heading = `Delete ${n} Selected Lead${n === 1 ? '' : 's'}?`;
-    bodyText = `This will permanently remove the ${n} selected lead${n === 1 ? '' : 's'} from your local SQLite database.`;
+    bodyText = `This will permanently remove the ${n} selected lead${n === 1 ? '' : 's'} from the database.`;
     confirmLabel = `Delete ${n} Lead${n === 1 ? '' : 's'}`;
+  } else if (target.totalCount === 0) {
+    heading = 'Reset Evaluated Docket Cache?';
+    bodyText = 'This clears evaluated_dockets so the next sync re-evaluates all CT foreclosure dockets from scratch.';
+    confirmLabel = 'Yes, Reset Cache';
   } else {
     heading = `Delete ALL ${target.totalCount} Leads?`;
-    bodyText = `This will permanently wipe all ${target.totalCount} leads from your local SQLite database. This action cannot be undone.`;
+    bodyText = `This will permanently wipe all ${target.totalCount} leads and reset the evaluated docket cache. This action cannot be undone.`;
     confirmLabel = 'Yes, Delete All Leads';
   }
 

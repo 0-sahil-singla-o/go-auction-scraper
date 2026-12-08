@@ -111,10 +111,14 @@ export function LeadToolbar({
           className="btn btn-danger-outline"
           type="button"
           onClick={onDeleteAll}
-          disabled={loading || totalLeadsInDb === 0}
-          title="Delete all leads from local database"
+          disabled={loading}
+          title={
+            totalLeadsInDb === 0
+              ? 'Clear cached evaluated dockets so next sync re-evaluates all cases'
+              : 'Delete all leads and clear evaluated docket cache'
+          }
         >
-          Delete All Leads
+          {totalLeadsInDb === 0 ? 'Reset Cache' : 'Delete All Leads'}
         </button>
       </div>
     </div>

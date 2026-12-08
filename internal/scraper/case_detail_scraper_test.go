@@ -60,3 +60,21 @@ func TestParseCaseDetailFromReader_AndPickLatest(t *testing.T) {
 		t.Fatalf("latest.URL = %q, want %q", latest.URL, wantURL)
 	}
 }
+
+func TestValidateCaseDetailReader_RejectsErrorPage(t *testing.T) {
+	const errorHTML = `
+	<html>
+	<head><title>Error Page</title></head>
+	<body>
+		<div id="ctl00_ContentPlaceHolder1_pnlError">The Page Can Not Be Displayed !</div>
+	</body>
+	</html>`
+
+	err := scraper.ValidateCaseDetailReader(
+		strings.NewReader(errorHTML),
+		"https://civilinquiry.jud.ct.gov/ErrorPage.aspx",
+	)
+	if err == nil {
+		t.Fatal("expected ValidateCaseDetailReader to reject ErrorPage.aspx HTML")
+	}
+}

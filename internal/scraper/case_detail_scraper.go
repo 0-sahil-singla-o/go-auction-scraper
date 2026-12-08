@@ -84,6 +84,10 @@ func (s *CTCaseDetailScraper) FetchWorksheet(ctx context.Context, docketNumber s
 		return domain.WorksheetPayload{}, fmt.Errorf("fetch case detail %s: %w", cleanDocket, err)
 	}
 
+	if err := validateCaseDetailDocument(doc, resolvedBaseURL); err != nil {
+		return domain.WorksheetPayload{}, fmt.Errorf("case detail unavailable for %s: %w", cleanDocket, err)
+	}
+
 	parsed := ParseCaseDetailDoc(doc, resolvedBaseURL)
 	if len(parsed.Worksheets) == 0 {
 		return domain.WorksheetPayload{}, fmt.Errorf("%w: docket %s", domain.ErrNoWorksheetFound, cleanDocket)
@@ -233,6 +237,49 @@ func ParseCaseDetailDoc(doc *goquery.Document, baseURL *url.URL) CaseDetailResul
 	})
 
 	return res
+}
+
+// ValidateCaseDetailReader checks whether an HTML stream is a genuine CT Case Detail page
+// rather than an ErrorPage.aspx redirect or maintenance banner (exposed for tests).
+func ValidateCaseDetailReader(r io.Reader, resolvedURLStr string) error {
+	doc, err := goquery.NewDocumentFromReader(r)
+	if err != nil {
+		return err
+	}
+	var resolvedURL *url.URL
+	if resolvedURLStr != "" {
+		resolvedURL, _ = url.Parse(resolvedURLStr)
+	}
+	return validateCaseDetailDocument(doc, resolvedURL)
+}
+
+func validateCaseDetailDocument(doc *goquery.Document, resolvedURL *url.URL) error {
+	if resolvedURL != nil && strings.Contains(strings.ToLower(resolvedURL.Path), "errorpage") {
+		return fmt.Errorf("redirected to %s", resolvedURL.Path)
+	}
+
+	title := strings.ToLower(collapseWhitespace(doc.Find("title").Text()))
+	if strings.Contains(title, "error page") {
+		return fmt.Errorf("returned Error Page HTML")
+	}
+	if doc.Find(`[id*="pnlError"]`).Length() > 0 {
+		return fmt.Errorf("returned error panel")
+	}
+
+	bodyLower := strings.ToLower(doc.Text())
+	if strings.Contains(bodyLower, "the page can not be displayed") {
+		return fmt.Errorf("ct court returned 'The Page Can Not Be Displayed'")
+	}
+
+	// Ensure we actually landed on a Case Detail document before treating 0 links as ErrNoWorksheetFound.
+	hasCaseMarkers := doc.Find(`[id*="CaseDetail"], [id*="lblPtyPartyName"], [id*="gvParties"], [id*="gvMotions"]`).Length() > 0 ||
+		strings.Contains(bodyLower, "party & appearance") ||
+		strings.Contains(bodyLower, "motions / pleadings")
+	if !hasCaseMarkers {
+		return fmt.Errorf("unrecognized non-case-detail HTML response")
+	}
+
+	return nil
 }
 
 // PickLatestWorksheet selects the worksheet with the newest filed date (preserving original order on ties).

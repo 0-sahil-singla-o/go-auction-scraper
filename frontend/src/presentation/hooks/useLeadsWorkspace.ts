@@ -253,7 +253,6 @@ export function useLeadsWorkspace() {
   }, [selectedIds]);
 
   const requestDeleteAll = useCallback(() => {
-    if (meta.total === 0) return;
     setDeleteTarget({ kind: 'all', totalCount: meta.total });
   }, [meta.total]);
 
